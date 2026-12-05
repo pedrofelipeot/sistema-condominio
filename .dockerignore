@@ -1,0 +1,41 @@
+# Dependências e artefatos de build (recriados dentro da imagem)
+node_modules
+.next
+out
+build
+generated/prisma
+*.tsbuildinfo
+next-env.d.ts
+
+# Segredos e configuração local: nunca entram na imagem
+.env
+.env.*
+!.env.example
+deploy/.env*
+*.pem
+
+# Git, CI e editor
+.git
+.github
+.vscode
+.idea
+.DS_Store
+
+# Testes e relatórios (não são necessários em runtime)
+e2e
+tests
+coverage
+playwright-report
+test-results
+vitest.config.ts
+playwright.config.ts
+
+# Documentação e arquivos de deploy (ficam só no servidor/repositório)
+docs
+*.md
+deploy
+scripts
+docker-compose*.yml
+Dockerfile
+.dockerignore
+npm-debug.log*

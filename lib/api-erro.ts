@@ -23,7 +23,7 @@ export function tratarErro(error: unknown) {
   if (error instanceof PrismaClientKnownRequestError) {
     if (error.code === "P2025") {
       return NextResponse.json(
-        { error: "Registro não encontrado." },
+        { erro: "Registro não encontrado." },
         { status: 404 },
       );
     }

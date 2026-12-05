@@ -8,6 +8,15 @@ export type Solicitante = { id: number; perfil: string };
 const COOKIE = "sessao";
 const DURACAO_SEGUNDOS = 60 * 60 * 24 * 7; // 7 dias
 
+// Cookie "secure" só trafega por HTTPS. Padrão: ligado em produção.
+// COOKIE_SECURE=false permite o login em ambientes acessados por HTTP (ex.: servidor sem domínio/certificado).
+function cookieSeguro() {
+  const definido = process.env.COOKIE_SECURE?.trim().toLowerCase();
+  if (definido === "true") return true;
+  if (definido === "false") return false;
+  return process.env.NODE_ENV === "production";
+}
+
 if (!process.env.SESSION_SECRET) {
   throw new Error("SESSION_SECRET não definido no .env");
 }
@@ -24,7 +33,7 @@ export async function criarSessao(usuarioId: number, perfil: string) {
   const jar = await cookies();
   jar.set(COOKIE, token, {
     httpOnly: true, // JavaScript do navegador não lê o cookie
-    secure: process.env.NODE_ENV === "production",
+    secure: cookieSeguro(),
     sameSite: "lax",
     path: "/",
     maxAge: DURACAO_SEGUNDOS,
