@@ -15,11 +15,11 @@ if (process.env.ALLOW_DB_RESET !== "true" || !databaseUrl) {
 }
 
 const databaseHost = new URL(databaseUrl).hostname.toLowerCase();
-if (isCI ? databaseHost !== "localhost" : !databaseHost.endsWith(".neon.tech")) {
+if (databaseHost !== "localhost" && databaseHost !== "127.0.0.1") {
   throw new Error(
     isCI
       ? "No CI, Playwright só pode usar o PostgreSQL local do service container."
-      : "Playwright só pode executar contra o banco Neon definido em .env.test.",
+      : "Playwright só pode executar contra um PostgreSQL local (localhost) definido em .env.test.",
   );
 }
 

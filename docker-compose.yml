@@ -1,0 +1,126 @@
+# Stack do sistema-condominio: banco (db) + migrations (migrate) + seed + aplicação (app) + proxy (nginx).
+#
+# Local (um comando; lê o arquivo .env da raiz automaticamente):
+#   cp .env.example .env
+#   docker compose up -d --build
+#
+# Staging / produção: mesmo arquivo, variáveis diferentes via --env-file:
+#   docker compose --env-file .env.staging    up -d --build
+#   docker compose --env-file .env.production up -d --build
+#
+# COMPOSE_PROJECT_NAME (definido no env-file) prefixa containers, rede e volumes,
+# por isso staging e produção podem rodar lado a lado no mesmo servidor sem se misturar.
+
+services:
+  # ---------- Banco de dados ----------
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-condominio}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no env-file}
+      POSTGRES_DB: ${POSTGRES_DB:-condominio}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    mem_limit: ${DB_MEM_LIMIT:-384m}
+    # Sem "ports": o banco só é acessível pelos outros containers da stack.
+
+  # ---------- Migrations (roda, aplica e encerra) ----------
+  migrate:
+    build:
+      context: .
+      target: migrate
+    image: ${MIGRATE_IMAGE:-condominio-migrate:local}
+    restart: "no"
+    command: ["npx", "prisma", "migrate", "deploy", "--config", "prisma.config.ts"]
+    environment:
+      DIRECT_URL: postgresql://${POSTGRES_USER:-condominio}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-condominio}?sslmode=disable
+      DATABASE_URL: postgresql://${POSTGRES_USER:-condominio}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-condominio}?sslmode=disable
+      CHECKPOINT_DISABLE: "1"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # ---------- Aplicação (front + API, Next.js) ----------
+  app:
+    build:
+      context: .
+      target: runner
+    image: ${APP_IMAGE:-condominio-app:local}
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-condominio}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-condominio}?sslmode=disable
+      SESSION_SECRET: ${SESSION_SECRET:?defina SESSION_SECRET no env-file}
+      CRON_SECRET: ${CRON_SECRET:?defina CRON_SECRET no env-file}
+      APP_URL: ${APP_URL:-http://localhost}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      PIX_CHAVE: ${PIX_CHAVE:-}
+      PIX_NOME_RECEBEDOR: ${PIX_NOME_RECEBEDOR:-}
+      PIX_CIDADE: ${PIX_CIDADE:-}
+      NODE_OPTIONS: --max-old-space-size=384
+    expose:
+      - "3000"
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      seed:
+        condition: service_completed_successfully
+    mem_limit: ${APP_MEM_LIMIT:-512m}
+    # O healthcheck (GET /api/health) vem definido na própria imagem (Dockerfile).
+
+  # ---------- Proxy reverso (porta de entrada) ----------
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:-80}:80"
+    volumes:
+      - ./deploy/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      app:
+        condition: service_healthy
+    mem_limit: 64m
+
+  # ---------- Carga inicial de dados (roda sozinho, depois das migrations) ----------
+  # SEED_MODE (no .env):
+  #   demo   = 20 casas + admin + moradores, cobranças e avisos fictícios (padrão; bom para apresentar)
+  #   minimo = só 20 casas + admin (indicado para produção)
+  #   none   = não cria nada
+  # É seguro rodar a cada "up": usa upsert e não duplica nem apaga dados (com SEED_RESET=false).
+  seed:
+    build:
+      context: .
+      target: migrate
+    image: ${MIGRATE_IMAGE:-condominio-migrate:local}
+    restart: "no"
+    command:
+      - sh
+      - -c
+      - |
+        case "$$SEED_MODE" in
+          demo) npx tsx prisma/seed.ts ;;
+          minimo) npx tsx prisma/seed-minimo.ts ;;
+          none|"") echo "Seed desativado (SEED_MODE=$$SEED_MODE)" ;;
+          *) echo "SEED_MODE invalido: $$SEED_MODE (use demo, minimo ou none)" >&2; exit 1 ;;
+        esac
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-condominio}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-condominio}?sslmode=disable
+      SEED_MODE: ${SEED_MODE:-demo}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      SEED_MORADOR_PASSWORD: ${SEED_MORADOR_PASSWORD:-}
+      SEED_RESET: ${SEED_RESET:-false}
+      APP_URL: ${APP_URL:-http://localhost}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  db-data:
