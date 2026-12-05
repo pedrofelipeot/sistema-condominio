@@ -12,16 +12,23 @@ export function assertTestDatabaseIsIsolated(): void {
   const localDatabaseUrl = parseEnv(readFileSync(".env", "utf8")).DATABASE_URL;
   if (!testDatabaseUrl || !localDatabaseUrl) return;
 
-  let testHost: string;
-  let localHost: string;
+  // Compara servidor + porta + nome do banco: com PostgreSQL local o host é o mesmo (localhost),
+  // então o que separa o banco de testes do banco real é o nome do banco ou a porta.
+  const identificar = (url: string) => {
+    const { hostname, port, pathname } = new URL(url);
+    return `${hostname.toLowerCase()}:${port || "5432"}${pathname}`;
+  };
+
+  let testDb: string;
+  let localDb: string;
   try {
-    testHost = new URL(testDatabaseUrl).hostname.toLowerCase();
-    localHost = new URL(localDatabaseUrl).hostname.toLowerCase();
+    testDb = identificar(testDatabaseUrl);
+    localDb = identificar(localDatabaseUrl);
   } catch {
-    throw new Error("Could not verify database host isolation between .env.test and .env.");
+    throw new Error("Could not verify database isolation between .env.test and .env.");
   }
 
-  if (testHost === localHost) {
-    throw new Error("Tests blocked: DATABASE_URL host in .env.test matches the host in .env.");
+  if (testDb === localDb) {
+    throw new Error("Tests blocked: DATABASE_URL in .env.test points to the same database as .env.");
   }
 }

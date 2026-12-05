@@ -39,6 +39,8 @@ const nextConfig: NextConfig = {
     },
   },
   poweredByHeader: false,
+  // Gera .next/standalone (servidor mínimo com só o que o app usa): base da imagem Docker
+  output: "standalone",
   async headers() {
     return [
       { source: "/(.*)", headers: securityHeaders },
