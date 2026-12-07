@@ -51,6 +51,12 @@ Variáveis principais (a lista completa, comentada, está em `.env.example`):
 | `COOKIE_SECURE` | `false` permite login em ambientes acessados por HTTP (sem certificado); vazio = ligado em produção |
 | `SEED_MODE` | `demo` (dados fictícios), `minimo` (só casas e admin) ou `none` |
 
+## Deploy na AWS e documentação da API
+
+- **Deploy automático (GitHub Actions + EC2):** push em `staging` publica o staging e push em `main` publica a produção. Passo a passo em [docs/aws.md](docs/aws.md).
+- **Branches e fluxo de trabalho:** [docs/git.md](docs/git.md).
+- **Testes e documentação da API (Postman):** coleção, ambientes e instruções em [docs/postman.md](docs/postman.md).
+
 ## Decisões de projeto e por quê
 
 **As 20 casas são fixas e não existe "criar casa".**
