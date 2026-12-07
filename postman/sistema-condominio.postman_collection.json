@@ -1,0 +1,4264 @@
+{
+  "info": {
+    "_postman_id": "5f0d8c1e-6c1a-4b7e-9a55-0c0ffee00001",
+    "name": "Sistema Condomínio - API",
+    "description": "API do **Sistema Condomínio** (Next.js + PostgreSQL, rodando em Docker). Toda a comunicação usa **JSON** sobre HTTP: `GET` para consultas e `POST`/`PATCH`/`DELETE` para criar, alterar e excluir dados no banco.\n\n## Como usar\n1. Importe esta coleção e **um** ambiente da pasta `postman/` (local, staging ou produção).\n2. Selecione o ambiente (canto superior direito) e confira `baseUrl`.\n3. Rode a coleção inteira (**Run collection**) **na ordem das pastas**: cada pasta usa dados guardados pelas anteriores (login, ids). Cada request tem testes automáticos (aba *Tests*).\n\n## Autenticação\n`POST /api/auth/login` grava o cookie `sessao` (HttpOnly). O Postman guarda o cookie sozinho e o envia nas próximas requisições. Perfis: **ADMIN** (casas, moradores, cobranças, avisos) e **MORADOR** (`/api/morador/*`). A rota de cron usa `Authorization: Bearer <CRON_SECRET>`.\n\n## Erros\nSempre JSON no formato `{ \"erro\": \"mensagem\" }`. Validação de campos devolve também `detalhes` (por campo). Códigos usados: `400` dados inválidos, `401` sem login, `403` sem permissão, `404` não encontrado, `409` conflito, `503` banco fora do ar (health).\n\n## Dados necessários\nOs testes assumem o banco com o **seed de demonstração** (`SEED_MODE=demo`): admin `admin@condominio.test` e o morador `maria@exemplo.com`.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "0. Saúde",
+      "description": "Verificação de saúde do ambiente. Pública (sem login). É a mesma rota usada pelo Docker (healthcheck) e pelo Zabbix.",
+      "item": [
+        {
+          "name": "Health check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "health"
+              ]
+            },
+            "description": "Retorna `200` quando o app **e** o banco de dados estão respondendo, e `503` quando o banco está fora do ar.\n\n**Autenticação:** nenhuma."
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 200)",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/health",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "health"
+                  ]
+                },
+                "description": "Retorna `200` quando o app **e** o banco de dados estão respondendo, e `503` quando o banco está fora do ar.\n\n**Autenticação:** nenhuma."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": \"ok\",\n  \"banco\": \"ok\"\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"App e banco estão ok\", () => {",
+                  "  const j = pm.response.json();",
+                  "  pm.expect(j.status).to.eql(\"ok\");",
+                  "  pm.expect(j.banco).to.eql(\"ok\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "1. Autenticação",
+      "description": "Login e logout. A sessão é um cookie `sessao` (HttpOnly) que o Postman guarda sozinho no *cookie jar* e envia nas próximas requisições.",
+      "item": [
+        {
+          "name": "Logout (limpa sessão anterior)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/logout",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "logout"
+              ]
+            },
+            "description": "Encerra a sessão atual removendo o cookie. Pode ser chamado mesmo sem estar logado.\n\n**Resposta:** `204 No Content`."
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 204)",
+              "originalRequest": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/auth/logout",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "auth",
+                    "logout"
+                  ]
+                },
+                "description": "Encerra a sessão atual removendo o cookie. Pode ser chamado mesmo sem estar logado.\n\n**Resposta:** `204 No Content`."
+              },
+              "status": "No Content",
+              "code": 204,
+              "_postman_previewlanguage": "text",
+              "header": [],
+              "cookie": [],
+              "body": ""
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 204\", () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Acesso sem login é negado",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/casas",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "casas"
+              ]
+            },
+            "description": "Rota de admin chamada sem sessão. **Resposta:** `401` com `{ \"erro\": \"Não autenticado.\" }`."
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 401)",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/casas",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "casas"
+                  ]
+                },
+                "description": "Rota de admin chamada sem sessão. **Resposta:** `401` com `{ \"erro\": \"Não autenticado.\" }`."
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"erro\": \"Não autenticado.\"\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401\", () => pm.response.to.have.status(401));",
+                  "pm.test(\"Mensagem de erro esperada\", () => pm.expect(pm.response.json().erro).to.include(\"Não autenticado\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login com dados inválidos",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Corpo fora do formato esperado. **Resposta:** `400` com `erro` e `detalhes` por campo.",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"email\": \"isto-nao-e-email\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 400)",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/auth/login",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "auth",
+                    "login"
+                  ]
+                },
+                "description": "Corpo fora do formato esperado. **Resposta:** `400` com `erro` e `detalhes` por campo.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{ \"email\": \"isto-nao-e-email\" }",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"erro\": \"Dados inválidos.\",\n  \"detalhes\": {\n    \"email\": [\n      \"Informe um e-mail válido.\"\n    ],\n    \"senha\": [\n      \"Informe a senha.\"\n    ]\n  }\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Detalhes por campo\", () => pm.expect(pm.response.json().detalhes).to.have.property(\"email\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login com senha errada",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "E-mail existente com senha incorreta. **Resposta:** `401` `E-mail ou senha inválidos.` (a mesma mensagem para e-mail inexistente, para não revelar quais e-mails existem).",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"email\": \"{{adminEmail}}\", \"senha\": \"senha-errada-123\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 401)",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/auth/login",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "auth",
+                    "login"
+                  ]
+                },
+                "description": "E-mail existente com senha incorreta. **Resposta:** `401` `E-mail ou senha inválidos.` (a mesma mensagem para e-mail inexistente, para não revelar quais e-mails existem).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{ \"email\": \"{{adminEmail}}\", \"senha\": \"senha-errada-123\" }",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"erro\": \"E-mail ou senha inválidos.\"\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401\", () => pm.response.to.have.status(401));",
+                  "pm.test(\"Mensagem de erro esperada\", () => pm.expect(pm.response.json().erro).to.include(\"E-mail ou senha inválidos\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login admin",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Autentica a administradora e grava o cookie de sessão.\n\n**Corpo:** `email`, `senha`.\n**Resposta:** `200` com `{ id, perfil, precisaTrocarSenha }`. O cookie `sessao` vem no cabeçalho `Set-Cookie`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"email\": \"{{adminEmail}}\", \"senha\": \"{{adminSenha}}\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 200)",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/auth/login",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "auth",
+                    "login"
+                  ]
+                },
+                "description": "Autentica a administradora e grava o cookie de sessão.\n\n**Corpo:** `email`, `senha`.\n**Resposta:** `200` com `{ id, perfil, precisaTrocarSenha }`. O cookie `sessao` vem no cabeçalho `Set-Cookie`.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{ \"email\": \"{{adminEmail}}\", \"senha\": \"{{adminSenha}}\" }",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"id\": 1,\n  \"perfil\": \"ADMIN\",\n  \"precisaTrocarSenha\": false\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Perfil ADMIN\", () => pm.expect(pm.response.json().perfil).to.eql(\"ADMIN\"));",
+                  "pm.test(\"Cookie de sessão HttpOnly\", () => {",
+                  "  const c = pm.response.headers.get(\"Set-Cookie\") || \"\";",
+                  "  pm.expect(c).to.include(\"sessao=\");",
+                  "  pm.expect(c.toLowerCase()).to.include(\"httponly\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. Casas (admin)",
+      "description": "Consulta e edição das casas do condomínio. Exige sessão de **admin** (faça o login da pasta 1 antes).",
+      "item": [
+        {
+          "name": "Listar casas",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/casas",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "casas"
+              ]
+            },
+            "description": "Lista todas as casas com os moradores atuais de cada uma.\n\n**Resposta:** `200` com array de `{ id, numero, quartos, valorAluguel, diaVencimento, moradores[] }`."
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 200)",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/casas",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "casas"
+                  ]
+                },
+                "description": "Lista todas as casas com os moradores atuais de cada uma.\n\n**Resposta:** `200` com array de `{ id, numero, quartos, valorAluguel, diaVencimento, moradores[] }`."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "[\n  {\n    \"id\": 1,\n    \"numero\": 1,\n    \"quartos\": 1,\n    \"valorAluguel\": \"400\",\n    \"diaVencimento\": 5,\n    \"moradores\": [\n      {\n        \"id\": 2,\n        \"nome\": \"Maria Silva\",\n        \"email\": \"maria@exemplo.com\",\n        \"dataEntrada\": \"2025-03-01T00:00:00.000Z\"\n      },\n      {\n        \"id\": 3,\n        \"nome\": \"João Silva\",\n        \"email\": \"joao@exemplo.com\",\n        \"dataEntrada\": \"2025-03-01T00:00:00.000Z\"\n      }\n    ]\n  },\n  {\n    \"id\": 2,\n    \"numero\": 2,\n    \"quartos\": 1,\n    \"valorAluguel\": \"400\",\n    \"diaVencimento\": 5,\n    \"moradores\": [\n      {\n        \"id\": 5,\n        \"nome\": \"Ana Souza\",\n        \"email\": \"ana@exemplo.com\",\n        \"dataEntrada\": \"2026-02-10T00:00:00.000Z\"\n      }\n    ]\n  }\n]"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "const casas = pm.response.json();",
+                  "pm.test(\"Lista com as 20 casas\", () => pm.expect(casas).to.be.an(\"array\").with.lengthOf(20));",
+                  "pm.test(\"Cada casa tem os campos esperados\", () => casas.forEach(c =>",
+                  "  pm.expect(c).to.include.all.keys(\"id\", \"numero\", \"quartos\", \"valorAluguel\", \"diaVencimento\", \"moradores\")));",
+                  "pm.collectionVariables.set(\"casaId\", String(casas[0].id));",
+                  "const livre = casas.find(c => c.moradores.length === 0);",
+                  "pm.collectionVariables.set(\"casaLivreId\", livre ? String(livre.id) : \"\");"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Obter casa por id",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/casas/{{casaId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "casas",
+                "{{casaId}}"
+              ]
+            },
+            "description": "**Resposta:** `200` com a casa, ou `404` se não existir."
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 200)",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/casas/{{casaId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "casas",
+                    "{{casaId}}"
+                  ]
+                },
+                "description": "**Resposta:** `200` com a casa, ou `404` se não existir."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"id\": 1,\n  \"numero\": 1,\n  \"quartos\": 1,\n  \"valorAluguel\": \"400\",\n  \"diaVencimento\": 5\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "const c = pm.response.json();",
+                  "pm.test(\"É a casa pedida\", () => pm.expect(String(c.id)).to.eql(pm.collectionVariables.get(\"casaId\")));",
+                  "pm.collectionVariables.set(\"valorOriginal\", String(c.valorAluguel));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Casa inexistente",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/casas/999999",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "casas",
+                "999999"
+              ]
+            },
+            "description": "**Resposta:** `404` `Casa não encontrada.`"
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 404)",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/casas/999999",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "casas",
+                    "999999"
+                  ]
+                },
+                "description": "**Resposta:** `404` `Casa não encontrada.`"
+              },
+              "status": "Not Found",
+              "code": 404,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"erro\": \"Casa não encontrada.\"\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 404\", () => pm.response.to.have.status(404));",
+                  "pm.test(\"Mensagem de erro esperada\", () => pm.expect(pm.response.json().erro).to.include(\"não encontrada\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Atualizar casa",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/casas/{{casaId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "casas",
+                "{{casaId}}"
+              ]
+            },
+            "description": "Atualiza um ou mais campos da casa (`numero`, `quartos`, `valorAluguel`, `diaVencimento`).\n\n**Resposta:** `200` com a casa atualizada. O valor é devolvido como texto (`\"123.45\"`).\nO próximo request restaura o valor original.",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"valorAluguel\": 123.45 }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 200)",
+              "originalRequest": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/casas/{{casaId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "casas",
+                    "{{casaId}}"
+                  ]
+                },
+                "description": "Atualiza um ou mais campos da casa (`numero`, `quartos`, `valorAluguel`, `diaVencimento`).\n\n**Resposta:** `200` com a casa atualizada. O valor é devolvido como texto (`\"123.45\"`).\nO próximo request restaura o valor original.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{ \"valorAluguel\": 123.45 }",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"id\": 1,\n  \"numero\": 1,\n  \"quartos\": 1,\n  \"valorAluguel\": \"123.45\",\n  \"diaVencimento\": 5\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Valor atualizado\", () => pm.expect(Number(pm.response.json().valorAluguel)).to.eql(123.45));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Restaurar valor da casa",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/casas/{{casaId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "casas",
+                "{{casaId}}"
+              ]
+            },
+            "description": "Devolve o aluguel ao valor original, guardado no request *Obter casa por id*.",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"valorAluguel\": {{valorOriginal}} }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 200)",
+              "originalRequest": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/casas/{{casaId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "casas",
+                    "{{casaId}}"
+                  ]
+                },
+                "description": "Devolve o aluguel ao valor original, guardado no request *Obter casa por id*.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{ \"valorAluguel\": {{valorOriginal}} }",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"id\": 1,\n  \"numero\": 1,\n  \"quartos\": 1,\n  \"valorAluguel\": \"400\",\n  \"diaVencimento\": 5\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Valor restaurado\", () => pm.expect(String(pm.response.json().valorAluguel)).to.eql(pm.collectionVariables.get(\"valorOriginal\")));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Atualizar casa sem campos",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/casas/{{casaId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "casas",
+                "{{casaId}}"
+              ]
+            },
+            "description": "Corpo vazio. **Resposta:** `400` (informe ao menos um campo).",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 400)",
+              "originalRequest": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/casas/{{casaId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "casas",
+                    "{{casaId}}"
+                  ]
+                },
+                "description": "Corpo vazio. **Resposta:** `400` (informe ao menos um campo).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"erro\": \"Dados inválidos.\",\n  \"detalhes\": {}\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 400\", () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Ocupações da casa",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/casas/{{casaId}}/ocupacoes",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "casas",
+                "{{casaId}}",
+                "ocupacoes"
+              ]
+            },
+            "description": "Histórico de quem morou na casa, com os dados do morador. **Resposta:** `200` com array."
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 200)",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/casas/{{casaId}}/ocupacoes",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "casas",
+                    "{{casaId}}",
+                    "ocupacoes"
+                  ]
+                },
+                "description": "Histórico de quem morou na casa, com os dados do morador. **Resposta:** `200` com array."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "[\n  {\n    \"id\": 2,\n    \"usuarioId\": 3,\n    \"casaId\": 1,\n    \"dataEntrada\": \"2025-03-01T00:00:00.000Z\",\n    \"dataSaida\": null,\n    \"createdAt\": \"2026-12-06T00:12:09.840Z\",\n    \"usuario\": {\n      \"id\": 3,\n      \"nome\": \"João Silva\",\n      \"email\": \"joao@exemplo.com\",\n      \"perfil\": \"MORADOR\",\n      \"ativo\": true,\n      \"precisaTrocarSenha\": true,\n      \"createdAt\": \"2026-12-06T00:12:09.836Z\"\n    }\n  },\n  {\n    \"id\": 1,\n    \"usuarioId\": 2,\n    \"casaId\": 1,\n    \"dataEntrada\": \"2025-03-01T00:00:00.000Z\",\n    \"dataSaida\": null,\n    \"createdAt\": \"2026-12-06T00:12:09.824Z\",\n    \"usuario\": {\n      \"id\": 2,\n      \"nome\": \"Maria Silva\",\n      \"email\": \"maria@exemplo.com\",\n      \"perfil\": \"MORADOR\",\n      \"ativo\": true,\n      \"precisaTrocarSenha\": true,\n      \"createdAt\": \"2026-12-06T00:12:09.818Z\"\n    }\n  }\n]"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "const o = pm.response.json();",
+                  "pm.test(\"É uma lista de ocupações\", () => { pm.expect(o).to.be.an(\"array\"); if (o.length) pm.expect(o[0]).to.include.all.keys(\"id\", \"usuarioId\", \"casaId\", \"dataEntrada\", \"usuario\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cobranças da casa",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/casas/{{casaId}}/cobrancas",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "casas",
+                "{{casaId}}",
+                "cobrancas"
+              ]
+            },
+            "description": "Cobranças da casa, da mais recente para a mais antiga. **Resposta:** `200` com array."
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 200)",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/casas/{{casaId}}/cobrancas",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "casas",
+                    "{{casaId}}",
+                    "cobrancas"
+                  ]
+                },
+                "description": "Cobranças da casa, da mais recente para a mais antiga. **Resposta:** `200` com array."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "[\n  {\n    \"id\": 324,\n    \"casaId\": 1,\n    \"competencia\": \"2026-12\",\n    \"valor\": \"400\",\n    \"vencimento\": \"2026-12-05T00:00:00.000Z\",\n    \"status\": \"PAGA\",\n    \"pagoEm\": \"2026-12-05T00:00:00.000Z\",\n    \"formaPagamento\": \"PIX\",\n    \"createdAt\": \"2026-12-06T00:12:10.273Z\"\n  },\n  {\n    \"id\": 307,\n    \"casaId\": 1,\n    \"competencia\": \"2026-11\",\n    \"valor\": \"400\",\n    \"vencimento\": \"2026-11-05T00:00:00.000Z\",\n    \"status\": \"PAGA\",\n    \"pagoEm\": \"2026-11-05T00:00:00.000Z\",\n    \"formaPagamento\": \"DINHEIRO\",\n    \"createdAt\": \"2026-12-06T00:12:10.273Z\"\n  }\n]"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "const c = pm.response.json();",
+                  "pm.test(\"Todas pertencem à casa\", () => { pm.expect(c).to.be.an(\"array\"); c.forEach(x => pm.expect(String(x.casaId)).to.eql(pm.collectionVariables.get(\"casaId\"))); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3. Moradores e convites (admin)",
+      "description": "Fluxo completo de um novo morador: cadastro pelo admin, convite de uso único, morador define a senha, entra no sistema e depois o admin registra a saída.\nUsa uma **casa livre** encontrada em *Listar casas* e deixa tudo como estava ao final, então pode ser repetido.",
+      "item": [
+        {
+          "name": "Cadastrar morador",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/morador",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "morador"
+              ]
+            },
+            "description": "Cria o morador, registra a ocupação da casa e gera um **link de convite** (válido por 48 h) para ele definir a própria senha.\n\n**Autorização:** admin.\n**Corpo:** `nome`, `email`, `casaId`, `dataEntrada` (AAAA-MM-DD).\n**Resposta:** `201` com `{ morador: { id, nome, email }, convite: { link, expiraEm } }`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"nome\": \"Morador Postman\", \"email\": \"{{emailNovoMorador}}\", \"casaId\": {{casaLivreId}}, \"dataEntrada\": \"{{dataHoje}}\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 201)",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/morador",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "morador"
+                  ]
+                },
+                "description": "Cria o morador, registra a ocupação da casa e gera um **link de convite** (válido por 48 h) para ele definir a própria senha.\n\n**Autorização:** admin.\n**Corpo:** `nome`, `email`, `casaId`, `dataEntrada` (AAAA-MM-DD).\n**Resposta:** `201` com `{ morador: { id, nome, email }, convite: { link, expiraEm } }`.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{ \"nome\": \"Morador Postman\", \"email\": \"{{emailNovoMorador}}\", \"casaId\": {{casaLivreId}}, \"dataEntrada\": \"{{dataHoje}}\" }",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"morador\": {\n    \"id\": 67,\n    \"nome\": \"Morador Postman\",\n    \"email\": \"postman.1796600575196@exemplo.com\"\n  },\n  \"convite\": {\n    \"link\": \"http://localhost:3000/definir-senha?token=EXEMPLO_DE_TOKEN\",\n    \"expiraEm\": \"2026-12-08T23:42:55.314Z\"\n  }\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"dataHoje\", new Date().toISOString().slice(0, 10));",
+                  "if (!pm.collectionVariables.get(\"casaLivreId\")) { pm.execution.skipRequest(); }",
+                  "pm.collectionVariables.set(\"emailNovoMorador\", \"postman.\" + Date.now() + \"@exemplo.com\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Morador criado\", () => pm.expect(j.morador.email).to.eql(pm.collectionVariables.get(\"emailNovoMorador\")));",
+                  "pm.test(\"Link de convite gerado\", () => pm.expect(j.convite.link).to.include(\"definir-senha?token=\"));",
+                  "pm.collectionVariables.set(\"moradorId\", String(j.morador.id));",
+                  "pm.collectionVariables.set(\"tokenConvite\", j.convite.link.split(\"token=\")[1]);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cadastrar morador com e-mail repetido",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/morador",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "morador"
+              ]
+            },
+            "description": "**Resposta:** `409` `E-mail já cadastrado.`",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"nome\": \"Outro Nome\", \"email\": \"{{emailNovoMorador}}\", \"casaId\": {{casaId}}, \"dataEntrada\": \"{{dataHoje}}\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 409)",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/morador",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "morador"
+                  ]
+                },
+                "description": "**Resposta:** `409` `E-mail já cadastrado.`",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{ \"nome\": \"Outro Nome\", \"email\": \"{{emailNovoMorador}}\", \"casaId\": {{casaId}}, \"dataEntrada\": \"{{dataHoje}}\" }",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Conflict",
+              "code": 409,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"erro\": \"E-mail já cadastrado.\"\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get(\"emailNovoMorador\")) { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 409\", () => pm.response.to.have.status(409));",
+                  "pm.test(\"Mensagem de erro esperada\", () => pm.expect(pm.response.json().erro).to.include(\"já cadastrado\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cadastrar morador em casa inexistente",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/morador",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "morador"
+              ]
+            },
+            "description": "**Resposta:** `404` `Casa não encontrada.`",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"nome\": \"Sem Casa\", \"email\": \"sem.casa@exemplo.com\", \"casaId\": 999999, \"dataEntrada\": \"2026-01-01\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 404)",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/morador",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "morador"
+                  ]
+                },
+                "description": "**Resposta:** `404` `Casa não encontrada.`",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{ \"nome\": \"Sem Casa\", \"email\": \"sem.casa@exemplo.com\", \"casaId\": 999999, \"dataEntrada\": \"2026-01-01\" }",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Not Found",
+              "code": 404,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"erro\": \"Casa não encontrada.\"\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 404\", () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cadastrar morador com dados inválidos",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/morador",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "morador"
+              ]
+            },
+            "description": "**Resposta:** `400` com `detalhes` por campo.",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"nome\": \"A\", \"email\": \"invalido\", \"casaId\": 0, \"dataEntrada\": \"ontem\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 400)",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/morador",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "morador"
+                  ]
+                },
+                "description": "**Resposta:** `400` com `detalhes` por campo.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{ \"nome\": \"A\", \"email\": \"invalido\", \"casaId\": 0, \"dataEntrada\": \"ontem\" }",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"erro\": \"Dados inválidos.\",\n  \"detalhes\": {\n    \"nome\": [\n      \"Informe o nome.\"\n    ],\n    \"email\": [\n      \"Informe um e-mail válido.\"\n    ],\n    \"casaId\": [\n      \"Identificador inválido.\"\n    ],\n    \"dataEntrada\": [\n      \"Informe uma data válida.\",\n      \"Informe uma data válida.\"\n    ]\n  }\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Detalhes dos campos inválidos\", () => pm.expect(Object.keys(pm.response.json().detalhes)).to.include.members([\"nome\", \"email\"]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Gerar novo convite",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/morador/{{moradorId}}/convite",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "morador",
+                "{{moradorId}}",
+                "convite"
+              ]
+            },
+            "description": "Gera um novo link de convite para o morador (o anterior deixa de valer). Útil quando o link expira ou se perde.\n\n**Autorização:** admin. **Resposta:** `201` com `{ morador, convite: { link, expiraEm } }`."
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 201)",
+              "originalRequest": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/morador/{{moradorId}}/convite",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "morador",
+                    "{{moradorId}}",
+                    "convite"
+                  ]
+                },
+                "description": "Gera um novo link de convite para o morador (o anterior deixa de valer). Útil quando o link expira ou se perde.\n\n**Autorização:** admin. **Resposta:** `201` com `{ morador, convite: { link, expiraEm } }`."
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"morador\": {\n    \"id\": 67,\n    \"nome\": \"Morador Postman\",\n    \"email\": \"postman.1796600575196@exemplo.com\"\n  },\n  \"convite\": {\n    \"link\": \"http://localhost:3000/definir-senha?token=EXEMPLO_DE_TOKEN\",\n    \"expiraEm\": \"2026-12-08T23:42:55.673Z\"\n  }\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get(\"moradorId\")) { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Novo link gerado\", () => pm.expect(j.convite.link).to.include(\"definir-senha?token=\"));",
+                  "pm.collectionVariables.set(\"tokenConvite\", j.convite.link.split(\"token=\")[1]);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Definir senha pelo convite",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/definir-senha",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "definir-senha"
+              ]
+            },
+            "description": "O morador define a senha usando o token do convite. **Pública** (o morador ainda não tem login).\n\n**Corpo:** `token`, `novaSenha` (8 a 72 caracteres), `confirmarSenha`.\n**Resposta:** `204`. O token é de **uso único**.",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"token\": \"{{tokenConvite}}\", \"novaSenha\": \"SenhaNova123\", \"confirmarSenha\": \"SenhaNova123\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 204)",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/auth/definir-senha",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "auth",
+                    "definir-senha"
+                  ]
+                },
+                "description": "O morador define a senha usando o token do convite. **Pública** (o morador ainda não tem login).\n\n**Corpo:** `token`, `novaSenha` (8 a 72 caracteres), `confirmarSenha`.\n**Resposta:** `204`. O token é de **uso único**.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{ \"token\": \"{{tokenConvite}}\", \"novaSenha\": \"SenhaNova123\", \"confirmarSenha\": \"SenhaNova123\" }",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "No Content",
+              "code": 204,
+              "_postman_previewlanguage": "text",
+              "header": [],
+              "cookie": [],
+              "body": ""
+            }
+          ],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get(\"tokenConvite\")) { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 204\", () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reutilizar o convite é negado",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/definir-senha",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "definir-senha"
+              ]
+            },
+            "description": "Mesmo token usado de novo. **Resposta:** `400` `Convite inválido, expirado ou já utilizado.`",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"token\": \"{{tokenConvite}}\", \"novaSenha\": \"OutraSenha123\", \"confirmarSenha\": \"OutraSenha123\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 400)",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/auth/definir-senha",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "auth",
+                    "definir-senha"
+                  ]
+                },
+                "description": "Mesmo token usado de novo. **Resposta:** `400` `Convite inválido, expirado ou já utilizado.`",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{ \"token\": \"{{tokenConvite}}\", \"novaSenha\": \"OutraSenha123\", \"confirmarSenha\": \"OutraSenha123\" }",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"erro\": \"Convite inválido, expirado ou já utilizado.\"\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get(\"tokenConvite\")) { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Mensagem de erro esperada\", () => pm.expect(pm.response.json().erro).to.include(\"Convite inválido\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login do novo morador",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Entra com a senha recém-definida (substitui a sessão do admin no cookie jar).",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"email\": \"{{emailNovoMorador}}\", \"senha\": \"SenhaNova123\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 200)",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/auth/login",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "auth",
+                    "login"
+                  ]
+                },
+                "description": "Entra com a senha recém-definida (substitui a sessão do admin no cookie jar).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{ \"email\": \"{{emailNovoMorador}}\", \"senha\": \"SenhaNova123\" }",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"id\": 67,\n  \"perfil\": \"MORADOR\",\n  \"precisaTrocarSenha\": false\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get(\"moradorId\")) { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Perfil MORADOR sem troca de senha pendente\", () => { pm.expect(j.perfil).to.eql(\"MORADOR\"); pm.expect(j.precisaTrocarSenha).to.eql(false); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Minha casa (novo morador)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/morador/minha-casa",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "morador",
+                "minha-casa"
+              ]
+            },
+            "description": "Casa em que o morador logado mora hoje. **Autorização:** morador.\n**Resposta:** `200` com `{ morador, casa, dataEntrada }`."
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 200)",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/morador/minha-casa",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "morador",
+                    "minha-casa"
+                  ]
+                },
+                "description": "Casa em que o morador logado mora hoje. **Autorização:** morador.\n**Resposta:** `200` com `{ morador, casa, dataEntrada }`."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"morador\": {\n    \"id\": 67,\n    \"nome\": \"Morador Postman\",\n    \"email\": \"postman.1796600575196@exemplo.com\"\n  },\n  \"casa\": {\n    \"id\": 4,\n    \"numero\": 4,\n    \"quartos\": 1,\n    \"valorAluguel\": \"400\",\n    \"diaVencimento\": 5\n  },\n  \"dataEntrada\": \"2026-12-06T00:00:00.000Z\"\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get(\"moradorId\")) { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test(\"É a casa onde foi cadastrado\", () => pm.expect(String(j.casa.id)).to.eql(pm.collectionVariables.get(\"casaLivreId\")));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login admin (volta)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Volta para a sessão de admin para encerrar o fluxo.",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"email\": \"{{adminEmail}}\", \"senha\": \"{{adminSenha}}\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 200)",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/auth/login",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "auth",
+                    "login"
+                  ]
+                },
+                "description": "Volta para a sessão de admin para encerrar o fluxo.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{ \"email\": \"{{adminEmail}}\", \"senha\": \"{{adminSenha}}\" }",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"id\": 1,\n  \"perfil\": \"ADMIN\",\n  \"precisaTrocarSenha\": false\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get(\"moradorId\")) { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Registrar saída do morador",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/morador/{{moradorId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "morador",
+                "{{moradorId}}"
+              ]
+            },
+            "description": "Encerra a ocupação ativa do morador (a casa volta a ficar livre).\n\n**Autorização:** admin. O `id` da URL é o **id do morador** (não o da ocupação).\n**Corpo:** `dataSaida` (AAAA-MM-DD, não pode ser anterior à entrada).\n**Resposta:** `200` com a ocupação encerrada.",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"dataSaida\": \"{{dataHoje}}\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 200)",
+              "originalRequest": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/morador/{{moradorId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "morador",
+                    "{{moradorId}}"
+                  ]
+                },
+                "description": "Encerra a ocupação ativa do morador (a casa volta a ficar livre).\n\n**Autorização:** admin. O `id` da URL é o **id do morador** (não o da ocupação).\n**Corpo:** `dataSaida` (AAAA-MM-DD, não pode ser anterior à entrada).\n**Resposta:** `200` com a ocupação encerrada.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{ \"dataSaida\": \"{{dataHoje}}\" }",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"id\": 67,\n  \"usuarioId\": 67,\n  \"casaId\": 4,\n  \"dataEntrada\": \"2026-12-06T00:00:00.000Z\",\n  \"dataSaida\": \"2026-12-06T23:59:59.999Z\",\n  \"createdAt\": \"2026-12-06T23:42:55.328Z\"\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get(\"moradorId\")) { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Ocupação encerrada\", () => { pm.expect(j.dataSaida).to.be.a(\"string\"); pm.expect(String(j.usuarioId)).to.eql(pm.collectionVariables.get(\"moradorId\")); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Registrar saída de novo é negado",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/morador/{{moradorId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "morador",
+                "{{moradorId}}"
+              ]
+            },
+            "description": "O morador já saiu. **Resposta:** `404` `O morador não possui uma ocupação ativa.`",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"dataSaida\": \"{{dataHoje}}\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 404)",
+              "originalRequest": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/morador/{{moradorId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "morador",
+                    "{{moradorId}}"
+                  ]
+                },
+                "description": "O morador já saiu. **Resposta:** `404` `O morador não possui uma ocupação ativa.`",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{ \"dataSaida\": \"{{dataHoje}}\" }",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Not Found",
+              "code": 404,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"erro\": \"O morador não possui uma ocupação ativa.\"\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get(\"moradorId\")) { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 404\", () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4. Cobranças (admin)",
+      "description": "Consulta e baixa de pagamentos. Exige sessão de admin. A baixa usa a primeira cobrança **pendente** encontrada (se não houver nenhuma, os requests dependentes são pulados).",
+      "item": [
+        {
+          "name": "Listar cobranças",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/cobrancas",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "cobrancas"
+              ]
+            },
+            "description": "Lista as cobranças de todas as casas, com os dados da casa.\n\n**Resposta:** `200` com array de `{ id, casaId, competencia, valor, vencimento, status, pagoEm, formaPagamento, casa }`.\n`status` é `PENDENTE` ou `PAGA`."
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 200)",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/cobrancas",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "cobrancas"
+                  ]
+                },
+                "description": "Lista as cobranças de todas as casas, com os dados da casa.\n\n**Resposta:** `200` com array de `{ id, casaId, competencia, valor, vencimento, status, pagoEm, formaPagamento, casa }`.\n`status` é `PENDENTE` ou `PAGA`."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "[\n  {\n    \"id\": 338,\n    \"casaId\": 17,\n    \"competencia\": \"2026-12\",\n    \"valor\": \"650\",\n    \"vencimento\": \"2026-12-25T00:00:00.000Z\",\n    \"status\": \"PAGA\",\n    \"pagoEm\": \"2026-12-05T00:00:00.000Z\",\n    \"formaPagamento\": \"PIX\",\n    \"createdAt\": \"2026-12-06T00:12:10.273Z\",\n    \"casa\": {\n      \"id\": 17,\n      \"numero\": 17,\n      \"quartos\": 2,\n      \"valorAluguel\": \"650\",\n      \"diaVencimento\": 25\n    }\n  },\n  {\n    \"id\": 339,\n    \"casaId\": 18,\n    \"competencia\": \"2026-12\",\n    \"valor\": \"800\",\n    \"vencimento\": \"2026-12-25T00:00:00.000Z\",\n    \"status\": \"PENDENTE\",\n    \"pagoEm\": null,\n    \"formaPagamento\": null,\n    \"createdAt\": \"2026-12-06T00:12:10.273Z\",\n    \"casa\": {\n      \"id\": 18,\n      \"numero\": 18,\n      \"quartos\": 3,\n      \"valorAluguel\": \"800\",\n      \"diaVencimento\": 25\n    }\n  }\n]"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "const c = pm.response.json();",
+                  "pm.test(\"Lista de cobranças com campos esperados\", () => { pm.expect(c).to.be.an(\"array\").that.is.not.empty; pm.expect(c[0]).to.include.all.keys(\"id\", \"casaId\", \"competencia\", \"valor\", \"vencimento\", \"status\", \"casa\"); });",
+                  "pm.test(\"Status válido\", () => c.forEach(x => pm.expect([\"PENDENTE\", \"PAGA\"]).to.include(x.status)));",
+                  "const p = c.find(x => x.status === \"PENDENTE\");",
+                  "pm.collectionVariables.set(\"cobrancaPendenteId\", p ? String(p.id) : \"\");"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Registrar pagamento",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/cobrancas/{{cobrancaPendenteId}}/pagamento",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "cobrancas",
+                "{{cobrancaPendenteId}}",
+                "pagamento"
+              ]
+            },
+            "description": "Dá baixa em uma cobrança pendente.\n\n**Corpo:** `pagoEm` (AAAA-MM-DD), `formaPagamento` (`PIX` ou `DINHEIRO`).\n**Resposta:** `200` com a cobrança `PAGA`. Se já estava paga: `409`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"pagoEm\": \"{{dataHoje}}\", \"formaPagamento\": \"PIX\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 200)",
+              "originalRequest": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/cobrancas/{{cobrancaPendenteId}}/pagamento",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "cobrancas",
+                    "{{cobrancaPendenteId}}",
+                    "pagamento"
+                  ]
+                },
+                "description": "Dá baixa em uma cobrança pendente.\n\n**Corpo:** `pagoEm` (AAAA-MM-DD), `formaPagamento` (`PIX` ou `DINHEIRO`).\n**Resposta:** `200` com a cobrança `PAGA`. Se já estava paga: `409`.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{ \"pagoEm\": \"{{dataHoje}}\", \"formaPagamento\": \"PIX\" }",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"id\": 339,\n  \"casaId\": 18,\n  \"competencia\": \"2026-12\",\n  \"valor\": \"800\",\n  \"vencimento\": \"2026-12-25T00:00:00.000Z\",\n  \"status\": \"PAGA\",\n  \"pagoEm\": \"2026-12-06T00:00:00.000Z\",\n  \"formaPagamento\": \"PIX\",\n  \"createdAt\": \"2026-12-06T00:12:10.273Z\"\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"dataHoje\", new Date().toISOString().slice(0, 10));",
+                  "if (!pm.collectionVariables.get(\"cobrancaPendenteId\")) { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Cobrança marcada como paga\", () => { pm.expect(j.status).to.eql(\"PAGA\"); pm.expect(j.formaPagamento).to.eql(\"PIX\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Pagar de novo é negado",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/cobrancas/{{cobrancaPendenteId}}/pagamento",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "cobrancas",
+                "{{cobrancaPendenteId}}",
+                "pagamento"
+              ]
+            },
+            "description": "**Resposta:** `409` `Esta cobrança já foi paga.`",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"pagoEm\": \"{{dataHoje}}\", \"formaPagamento\": \"PIX\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 409)",
+              "originalRequest": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/cobrancas/{{cobrancaPendenteId}}/pagamento",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "cobrancas",
+                    "{{cobrancaPendenteId}}",
+                    "pagamento"
+                  ]
+                },
+                "description": "**Resposta:** `409` `Esta cobrança já foi paga.`",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{ \"pagoEm\": \"{{dataHoje}}\", \"formaPagamento\": \"PIX\" }",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Conflict",
+              "code": 409,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"erro\": \"Esta cobrança já foi paga.\"\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get(\"cobrancaPendenteId\")) { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 409\", () => pm.response.to.have.status(409));",
+                  "pm.test(\"Mensagem de erro esperada\", () => pm.expect(pm.response.json().erro).to.include(\"já foi paga\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Forma de pagamento inválida",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/cobrancas/1/pagamento",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "cobrancas",
+                "1",
+                "pagamento"
+              ]
+            },
+            "description": "Só `PIX` e `DINHEIRO` são aceitos. **Resposta:** `400`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"pagoEm\": \"2026-01-10\", \"formaPagamento\": \"CARTAO\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 400)",
+              "originalRequest": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/cobrancas/1/pagamento",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "cobrancas",
+                    "1",
+                    "pagamento"
+                  ]
+                },
+                "description": "Só `PIX` e `DINHEIRO` são aceitos. **Resposta:** `400`.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{ \"pagoEm\": \"2026-01-10\", \"formaPagamento\": \"CARTAO\" }",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"erro\": \"Dados inválidos.\",\n  \"detalhes\": {\n    \"formaPagamento\": [\n      \"Escolha Pix ou dinheiro.\"\n    ]\n  }\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Aponta o campo formaPagamento\", () => pm.expect(pm.response.json().detalhes).to.have.property(\"formaPagamento\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cobrança inexistente",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/cobrancas/2000000000/pagamento",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "cobrancas",
+                "2000000000",
+                "pagamento"
+              ]
+            },
+            "description": "**Resposta:** `404`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"pagoEm\": \"2026-01-10\", \"formaPagamento\": \"PIX\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 404)",
+              "originalRequest": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/cobrancas/2000000000/pagamento",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "cobrancas",
+                    "2000000000",
+                    "pagamento"
+                  ]
+                },
+                "description": "**Resposta:** `404`.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{ \"pagoEm\": \"2026-01-10\", \"formaPagamento\": \"PIX\" }",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Not Found",
+              "code": 404,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"erro\": \"Cobrança não encontrada.\"\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 404\", () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "5. Avisos (admin)",
+      "description": "CRUD completo (criar, ler, atualizar e excluir) do mural de avisos. Deixa o banco como estava ao final.",
+      "item": [
+        {
+          "name": "Criar aviso",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/avisos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "avisos"
+              ]
+            },
+            "description": "**Autorização:** admin. **Corpo:** `titulo` (3 a 100), `texto` (3 a 2000).\n**Resposta:** `201` com o aviso criado.",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"titulo\": \"Aviso do Postman\", \"texto\": \"Texto criado pelos testes automáticos.\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 201)",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/avisos",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "avisos"
+                  ]
+                },
+                "description": "**Autorização:** admin. **Corpo:** `titulo` (3 a 100), `texto` (3 a 2000).\n**Resposta:** `201` com o aviso criado.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{ \"titulo\": \"Aviso do Postman\", \"texto\": \"Texto criado pelos testes automáticos.\" }",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"id\": 34,\n  \"titulo\": \"Aviso do Postman\",\n  \"texto\": \"Texto criado pelos testes automáticos.\",\n  \"autorId\": 1,\n  \"createdAt\": \"2026-12-06T23:42:56.605Z\",\n  \"updatedAt\": \"2026-12-06T23:42:56.605Z\"\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Aviso criado\", () => { pm.expect(j.titulo).to.eql(\"Aviso do Postman\"); pm.expect(j).to.include.all.keys(\"id\", \"autorId\", \"createdAt\"); });",
+                  "pm.collectionVariables.set(\"avisoId\", String(j.id));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Criar aviso inválido",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/avisos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "avisos"
+              ]
+            },
+            "description": "**Resposta:** `400` com `detalhes` por campo.",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"titulo\": \"a\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 400)",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/avisos",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "avisos"
+                  ]
+                },
+                "description": "**Resposta:** `400` com `detalhes` por campo.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{ \"titulo\": \"a\" }",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"erro\": \"Dados inválidos.\",\n  \"detalhes\": {\n    \"titulo\": [\n      \"O título deve ter pelo menos 3 caracteres.\"\n    ],\n    \"texto\": [\n      \"Informe o texto do aviso.\"\n    ]\n  }\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Aponta título e texto\", () => pm.expect(Object.keys(pm.response.json().detalhes)).to.include.members([\"titulo\", \"texto\"]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Listar avisos",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/avisos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "avisos"
+              ]
+            },
+            "description": "Lista os avisos, do mais recente para o mais antigo. **Resposta:** `200` com array."
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 200)",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/avisos",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "avisos"
+                  ]
+                },
+                "description": "Lista os avisos, do mais recente para o mais antigo. **Resposta:** `200` com array."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "[\n  {\n    \"id\": 34,\n    \"titulo\": \"Aviso do Postman\",\n    \"texto\": \"Texto criado pelos testes automáticos.\",\n    \"autorId\": 1,\n    \"createdAt\": \"2026-12-06T23:42:56.605Z\",\n    \"updatedAt\": \"2026-12-06T23:42:56.605Z\"\n  },\n  {\n    \"id\": 7,\n    \"titulo\": \"Reunião de moradores\",\n    \"texto\": \"Teremos reunião no próximo mês para tratar de melhorias na iluminação e no portão.\\n\\nA presença de todos é importante.\",\n    \"autorId\": 1,\n    \"createdAt\": \"2026-12-04T00:00:00.000Z\",\n    \"updatedAt\": \"2026-12-06T00:12:10.364Z\"\n  }\n]"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Contém o aviso criado\", () => pm.expect(pm.response.json().map(a => String(a.id))).to.include(pm.collectionVariables.get(\"avisoId\")));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Buscar avisos por texto",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/avisos?busca=Postman",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "avisos"
+              ],
+              "query": [
+                {
+                  "key": "busca",
+                  "value": "Postman"
+                }
+              ]
+            },
+            "description": "Filtra por título ou texto com o parâmetro `busca`. **Resposta:** `200`."
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 200)",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/avisos?busca=Postman",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "avisos"
+                  ],
+                  "query": [
+                    {
+                      "key": "busca",
+                      "value": "Postman"
+                    }
+                  ]
+                },
+                "description": "Filtra por título ou texto com o parâmetro `busca`. **Resposta:** `200`."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "[\n  {\n    \"id\": 34,\n    \"titulo\": \"Aviso do Postman\",\n    \"texto\": \"Texto criado pelos testes automáticos.\",\n    \"autorId\": 1,\n    \"createdAt\": \"2026-12-06T23:42:56.605Z\",\n    \"updatedAt\": \"2026-12-06T23:42:56.605Z\"\n  }\n]"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "const a = pm.response.json();",
+                  "pm.test(\"Só retorna avisos que combinam com a busca\", () => { pm.expect(a).to.not.be.empty; a.forEach(x => pm.expect((x.titulo + x.texto).toLowerCase()).to.include(\"postman\")); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Obter aviso",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/avisos/{{avisoId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "avisos",
+                "{{avisoId}}"
+              ]
+            },
+            "description": "**Resposta:** `200` com o aviso, ou `404`."
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 200)",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/avisos/{{avisoId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "avisos",
+                    "{{avisoId}}"
+                  ]
+                },
+                "description": "**Resposta:** `200` com o aviso, ou `404`."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"id\": 34,\n  \"titulo\": \"Aviso do Postman\",\n  \"texto\": \"Texto criado pelos testes automáticos.\",\n  \"autorId\": 1,\n  \"createdAt\": \"2026-12-06T23:42:56.605Z\",\n  \"updatedAt\": \"2026-12-06T23:42:56.605Z\"\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"É o aviso pedido\", () => pm.expect(String(pm.response.json().id)).to.eql(pm.collectionVariables.get(\"avisoId\")));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Atualizar aviso",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/avisos/{{avisoId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "avisos",
+                "{{avisoId}}"
+              ]
+            },
+            "description": "Atualiza `titulo` e/ou `texto`. **Resposta:** `200` com o aviso atualizado.",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"titulo\": \"Aviso do Postman (editado)\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 200)",
+              "originalRequest": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/avisos/{{avisoId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "avisos",
+                    "{{avisoId}}"
+                  ]
+                },
+                "description": "Atualiza `titulo` e/ou `texto`. **Resposta:** `200` com o aviso atualizado.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{ \"titulo\": \"Aviso do Postman (editado)\" }",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"id\": 34,\n  \"titulo\": \"Aviso do Postman (editado)\",\n  \"texto\": \"Texto criado pelos testes automáticos.\",\n  \"autorId\": 1,\n  \"createdAt\": \"2026-12-06T23:42:56.605Z\",\n  \"updatedAt\": \"2026-12-06T23:42:56.812Z\"\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Título atualizado\", () => pm.expect(pm.response.json().titulo).to.eql(\"Aviso do Postman (editado)\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Excluir aviso",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/avisos/{{avisoId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "avisos",
+                "{{avisoId}}"
+              ]
+            },
+            "description": "**Resposta:** `204 No Content`."
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 204)",
+              "originalRequest": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/avisos/{{avisoId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "avisos",
+                    "{{avisoId}}"
+                  ]
+                },
+                "description": "**Resposta:** `204 No Content`."
+              },
+              "status": "No Content",
+              "code": 204,
+              "_postman_previewlanguage": "text",
+              "header": [],
+              "cookie": [],
+              "body": ""
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 204\", () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Obter aviso excluído",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/avisos/{{avisoId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "avisos",
+                "{{avisoId}}"
+              ]
+            },
+            "description": "**Resposta:** `404` `Aviso não encontrado.`"
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 404)",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/avisos/{{avisoId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "avisos",
+                    "{{avisoId}}"
+                  ]
+                },
+                "description": "**Resposta:** `404` `Aviso não encontrado.`"
+              },
+              "status": "Not Found",
+              "code": 404,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"erro\": \"Aviso não encontrado.\"\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 404\", () => pm.response.to.have.status(404));",
+                  "pm.test(\"Mensagem de erro esperada\", () => pm.expect(pm.response.json().erro).to.include(\"não encontrado\"));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "6. Rotina mensal (cron)",
+      "description": "Rota que gera as cobranças do mês. Quem chama é o agendador do servidor, protegida pelo segredo `CRON_SECRET` (variável de ambiente `cronSecret`). Não usa cookie.",
+      "item": [
+        {
+          "name": "Cron sem token",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/cron/gerar-cobrancas",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "cron",
+                "gerar-cobrancas"
+              ]
+            },
+            "description": "**Resposta:** `401` `Não autorizado.`"
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 401)",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/cron/gerar-cobrancas",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "cron",
+                    "gerar-cobrancas"
+                  ]
+                },
+                "description": "**Resposta:** `401` `Não autorizado.`"
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"erro\": \"Não autorizado.\"\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cron com token errado",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer token-errado"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/cron/gerar-cobrancas",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "cron",
+                "gerar-cobrancas"
+              ]
+            },
+            "description": "**Resposta:** `401`."
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 401)",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer token-errado"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/cron/gerar-cobrancas",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "cron",
+                    "gerar-cobrancas"
+                  ]
+                },
+                "description": "**Resposta:** `401`."
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"erro\": \"Não autorizado.\"\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Gerar cobranças do mês",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{cronSecret}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/cron/gerar-cobrancas",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "cron",
+                "gerar-cobrancas"
+              ]
+            },
+            "description": "Gera as cobranças do mês corrente para as casas ocupadas (sem duplicar as que já existem).\n\n**Cabeçalho:** `Authorization: Bearer <CRON_SECRET>`.\n**Resposta:** `200` com `{ competencia: \"AAAA-MM\", total }`."
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 200)",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{cronSecret}}"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/cron/gerar-cobrancas",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "cron",
+                    "gerar-cobrancas"
+                  ]
+                },
+                "description": "Gera as cobranças do mês corrente para as casas ocupadas (sem duplicar as que já existem).\n\n**Cabeçalho:** `Authorization: Bearer <CRON_SECRET>`.\n**Resposta:** `200` com `{ competencia: \"AAAA-MM\", total }`."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"competencia\": \"2026-12\",\n  \"total\": 17\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Competência no formato AAAA-MM\", () => pm.expect(j.competencia).to.match(/^\\d{4}-\\d{2}$/));",
+                  "pm.test(\"Total é um número\", () => pm.expect(j.total).to.be.a(\"number\"));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "7. Área do morador",
+      "description": "Rotas do morador logado, usando o morador de demonstração (`moradorEmail`). Termina com logout e a confirmação de que a sessão deixou de valer.",
+      "item": [
+        {
+          "name": "Login morador",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Entra como morador de demonstração.",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"email\": \"{{moradorEmail}}\", \"senha\": \"{{moradorSenha}}\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 200)",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/auth/login",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "auth",
+                    "login"
+                  ]
+                },
+                "description": "Entra como morador de demonstração.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{ \"email\": \"{{moradorEmail}}\", \"senha\": \"{{moradorSenha}}\" }",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"id\": 2,\n  \"perfil\": \"MORADOR\",\n  \"precisaTrocarSenha\": true\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Perfil MORADOR\", () => pm.expect(pm.response.json().perfil).to.eql(\"MORADOR\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Minha casa",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/morador/minha-casa",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "morador",
+                "minha-casa"
+              ]
+            },
+            "description": "**Resposta:** `200` com `{ morador, casa, dataEntrada }`."
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 200)",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/morador/minha-casa",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "morador",
+                    "minha-casa"
+                  ]
+                },
+                "description": "**Resposta:** `200` com `{ morador, casa, dataEntrada }`."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"morador\": {\n    \"id\": 2,\n    \"nome\": \"Maria Silva\",\n    \"email\": \"maria@exemplo.com\"\n  },\n  \"casa\": {\n    \"id\": 1,\n    \"numero\": 1,\n    \"quartos\": 1,\n    \"valorAluguel\": \"400\",\n    \"diaVencimento\": 5\n  },\n  \"dataEntrada\": \"2025-03-01T00:00:00.000Z\"\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Dados da casa do morador\", () => { pm.expect(j.casa).to.include.all.keys(\"id\", \"numero\", \"valorAluguel\"); pm.expect(j.morador.email).to.eql(pm.collectionVariables.get(\"moradorEmail\") || pm.environment.get(\"moradorEmail\")); });",
+                  "pm.collectionVariables.set(\"minhaCasaId\", String(j.casa.id));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Minhas cobranças",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/morador/cobrancas",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "morador",
+                "cobrancas"
+              ]
+            },
+            "description": "Cobranças da casa do morador (inclui as de ocupações anteriores dele). **Resposta:** `200` com array."
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 200)",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/morador/cobrancas",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "morador",
+                    "cobrancas"
+                  ]
+                },
+                "description": "Cobranças da casa do morador (inclui as de ocupações anteriores dele). **Resposta:** `200` com array."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "[\n  {\n    \"id\": 324,\n    \"casaId\": 1,\n    \"competencia\": \"2026-12\",\n    \"valor\": \"400\",\n    \"vencimento\": \"2026-12-05T00:00:00.000Z\",\n    \"status\": \"PAGA\",\n    \"pagoEm\": \"2026-12-05T00:00:00.000Z\",\n    \"formaPagamento\": \"PIX\",\n    \"createdAt\": \"2026-12-06T00:12:10.273Z\"\n  },\n  {\n    \"id\": 307,\n    \"casaId\": 1,\n    \"competencia\": \"2026-11\",\n    \"valor\": \"400\",\n    \"vencimento\": \"2026-11-05T00:00:00.000Z\",\n    \"status\": \"PAGA\",\n    \"pagoEm\": \"2026-11-05T00:00:00.000Z\",\n    \"formaPagamento\": \"DINHEIRO\",\n    \"createdAt\": \"2026-12-06T00:12:10.273Z\"\n  }\n]"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Lista de cobranças\", () => pm.expect(pm.response.json()).to.be.an(\"array\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Minhas cobranças pagas",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/morador/cobrancas?status=PAGA",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "morador",
+                "cobrancas"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "PAGA"
+                }
+              ]
+            },
+            "description": "Filtro opcional `status` (`PENDENTE` ou `PAGA`) e `mes` (AAAA-MM)."
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 200)",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/morador/cobrancas?status=PAGA",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "morador",
+                    "cobrancas"
+                  ],
+                  "query": [
+                    {
+                      "key": "status",
+                      "value": "PAGA"
+                    }
+                  ]
+                },
+                "description": "Filtro opcional `status` (`PENDENTE` ou `PAGA`) e `mes` (AAAA-MM)."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "[\n  {\n    \"id\": 324,\n    \"casaId\": 1,\n    \"competencia\": \"2026-12\",\n    \"valor\": \"400\",\n    \"vencimento\": \"2026-12-05T00:00:00.000Z\",\n    \"status\": \"PAGA\",\n    \"pagoEm\": \"2026-12-05T00:00:00.000Z\",\n    \"formaPagamento\": \"PIX\",\n    \"createdAt\": \"2026-12-06T00:12:10.273Z\"\n  },\n  {\n    \"id\": 307,\n    \"casaId\": 1,\n    \"competencia\": \"2026-11\",\n    \"valor\": \"400\",\n    \"vencimento\": \"2026-11-05T00:00:00.000Z\",\n    \"status\": \"PAGA\",\n    \"pagoEm\": \"2026-11-05T00:00:00.000Z\",\n    \"formaPagamento\": \"DINHEIRO\",\n    \"createdAt\": \"2026-12-06T00:12:10.273Z\"\n  }\n]"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Todas estão pagas\", () => pm.response.json().forEach(c => pm.expect(c.status).to.eql(\"PAGA\")));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Dados para pagamento por Pix",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/morador/pix",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "morador",
+                "pix"
+              ]
+            },
+            "description": "Chave e dados do recebedor, quando configurados no servidor. **Resposta:** `200` com `{ configurado, ... }`."
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 200)",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/morador/pix",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "morador",
+                    "pix"
+                  ]
+                },
+                "description": "Chave e dados do recebedor, quando configurados no servidor. **Resposta:** `200` com `{ configurado, ... }`."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"configurado\": true,\n  \"chave\": \"chave-pix\",\n  \"nomeRecebedor\": \"CONDOMINIO EXEMPLO\",\n  \"cidade\": \"SAO PAULO\"\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Informa se o Pix está configurado\", () => { pm.expect(j.configurado).to.be.a(\"boolean\"); if (j.configurado) pm.expect(j).to.include.all.keys(\"chave\", \"nomeRecebedor\", \"cidade\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Morador não acessa rota de admin",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/casas",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "casas"
+              ]
+            },
+            "description": "**Resposta:** `403` `Sem permissão.`"
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 403)",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/casas",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "casas"
+                  ]
+                },
+                "description": "**Resposta:** `403` `Sem permissão.`"
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"erro\": \"Sem permissão.\"\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 403\", () => pm.response.to.have.status(403));",
+                  "pm.test(\"Mensagem de erro esperada\", () => pm.expect(pm.response.json().erro).to.include(\"Sem permissão\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Morador não cria aviso",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/avisos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "avisos"
+              ]
+            },
+            "description": "**Resposta:** `403`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"titulo\": \"Tentativa\", \"texto\": \"Morador não pode criar aviso.\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 403)",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/avisos",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "avisos"
+                  ]
+                },
+                "description": "**Resposta:** `403`.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{ \"titulo\": \"Tentativa\", \"texto\": \"Morador não pode criar aviso.\" }",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"erro\": \"Sem permissão.\"\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 403\", () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Trocar senha com confirmação divergente",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/trocar-senha",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "trocar-senha"
+              ]
+            },
+            "description": "**Corpo:** `senhaAtual`, `novaSenha`, `confirmarSenha`. **Resposta:** `400` `As senhas não conferem.` (nada é alterado).",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"senhaAtual\": \"{{moradorSenha}}\", \"novaSenha\": \"NovaSenha123\", \"confirmarSenha\": \"Diferente123\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 400)",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/auth/trocar-senha",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "auth",
+                    "trocar-senha"
+                  ]
+                },
+                "description": "**Corpo:** `senhaAtual`, `novaSenha`, `confirmarSenha`. **Resposta:** `400` `As senhas não conferem.` (nada é alterado).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{ \"senhaAtual\": \"{{moradorSenha}}\", \"novaSenha\": \"NovaSenha123\", \"confirmarSenha\": \"Diferente123\" }",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"erro\": \"Dados inválidos.\",\n  \"detalhes\": {\n    \"confirmarSenha\": [\n      \"As senhas não conferem.\"\n    ]\n  }\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Aponta confirmarSenha\", () => pm.expect(pm.response.json().detalhes).to.have.property(\"confirmarSenha\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Logout do morador",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/logout",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "logout"
+              ]
+            },
+            "description": "**Resposta:** `204`."
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 204)",
+              "originalRequest": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/auth/logout",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "auth",
+                    "logout"
+                  ]
+                },
+                "description": "**Resposta:** `204`."
+              },
+              "status": "No Content",
+              "code": 204,
+              "_postman_previewlanguage": "text",
+              "header": [],
+              "cookie": [],
+              "body": ""
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 204\", () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sessão encerrada: acesso negado",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/morador/minha-casa",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "morador",
+                "minha-casa"
+              ]
+            },
+            "description": "Depois do logout o cookie não vale mais. **Resposta:** `401`."
+          },
+          "response": [
+            {
+              "name": "Exemplo (HTTP 401)",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/morador/minha-casa",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "morador",
+                    "minha-casa"
+                  ]
+                },
+                "description": "Depois do logout o cookie não vale mais. **Resposta:** `401`."
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"erro\": \"Não autenticado.\"\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "event": [
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.test(\"Responde em menos de 3 segundos\", () => pm.expect(pm.response.responseTime).to.be.below(3000));"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "casaId",
+      "value": ""
+    },
+    {
+      "key": "casaLivreId",
+      "value": ""
+    },
+    {
+      "key": "valorOriginal",
+      "value": ""
+    },
+    {
+      "key": "dataHoje",
+      "value": ""
+    },
+    {
+      "key": "emailNovoMorador",
+      "value": ""
+    },
+    {
+      "key": "moradorId",
+      "value": ""
+    },
+    {
+      "key": "tokenConvite",
+      "value": ""
+    },
+    {
+      "key": "cobrancaPendenteId",
+      "value": ""
+    },
+    {
+      "key": "avisoId",
+      "value": ""
+    },
+    {
+      "key": "minhaCasaId",
+      "value": ""
+    }
+  ]
+}
