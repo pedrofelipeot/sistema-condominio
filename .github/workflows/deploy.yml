@@ -1,0 +1,140 @@
+name: Deploy
+
+# Publica o app na AWS (EC2) a cada push nas branches:
+#   staging -> ambiente de staging  (porta 8080)
+#   main    -> ambiente de produção (porta 80)
+# Passos: 1) constrói as imagens Docker e envia ao GHCR (registro de imagens do GitHub)
+#         2) acessa a EC2 por SSH, baixa as imagens e reinicia a stack (docker compose)
+#         3) confere o /api/health e falha o deploy se o app não subir.
+# Configuração necessária (uma vez): docs/aws.md
+
+on:
+  push:
+    branches: [staging, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: deploy-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Construir imagens
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      ambiente: ${{ steps.vars.outputs.ambiente }}
+      prefixo: ${{ steps.vars.outputs.prefixo }}
+      tag: ${{ steps.vars.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Definir ambiente e nomes das imagens
+        id: vars
+        run: |
+          ambiente=staging
+          if [ "$GITHUB_REF_NAME" = "main" ]; then ambiente=production; fi
+          {
+            echo "ambiente=$ambiente"
+            echo "prefixo=ghcr.io/${GITHUB_REPOSITORY,,}"
+            echo "tag=${GITHUB_SHA::12}"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Imagem do app
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: runner
+          push: true
+          tags: |
+            ${{ steps.vars.outputs.prefixo }}/app:${{ steps.vars.outputs.tag }}
+            ${{ steps.vars.outputs.prefixo }}/app:${{ steps.vars.outputs.ambiente }}
+          cache-from: type=gha,scope=app
+          cache-to: type=gha,mode=max,scope=app
+
+      - name: Imagem de migrations e seed
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: migrate
+          push: true
+          tags: |
+            ${{ steps.vars.outputs.prefixo }}/migrate:${{ steps.vars.outputs.tag }}
+            ${{ steps.vars.outputs.prefixo }}/migrate:${{ steps.vars.outputs.ambiente }}
+          cache-from: type=gha,scope=migrate
+          cache-to: type=gha,mode=max,scope=migrate
+
+  deploy:
+    name: Publicar na EC2 (${{ needs.build.outputs.ambiente }})
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: ${{ needs.build.outputs.ambiente }}
+    env:
+      AMBIENTE: ${{ needs.build.outputs.ambiente }}
+      PREFIXO: ${{ needs.build.outputs.prefixo }}
+      TAG: ${{ needs.build.outputs.tag }}
+      EC2_HOST: ${{ secrets.EC2_HOST }}
+      EC2_USER: ${{ secrets.EC2_USER }}
+      EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+    steps:
+      - name: Conferir secrets da AWS
+        id: segredos
+        run: |
+          if [ -z "$EC2_HOST" ] || [ -z "$EC2_USER" ] || [ -z "$EC2_SSH_KEY" ]; then
+            echo "::warning title=Deploy ignorado::Cadastre os secrets EC2_HOST, EC2_USER e EC2_SSH_KEY (veja docs/aws.md). As imagens já foram construídas."
+            echo "configurado=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configurado=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.segredos.outputs.configurado == 'true'
+
+      - name: Preparar SSH
+        if: steps.segredos.outputs.configurado == 'true'
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$EC2_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -T 15 -H "$EC2_HOST" >> ~/.ssh/known_hosts
+
+      - name: Enviar arquivos de deploy para a EC2
+        if: steps.segredos.outputs.configurado == 'true'
+        run: |
+          DIR="/opt/condominio/$AMBIENTE"
+          tar czf - docker-compose.yml deploy/nginx scripts/deploy-remote.sh scripts/cron-gerar-cobrancas.sh \
+            | ssh -i ~/.ssh/deploy_key -o BatchMode=yes "$EC2_USER@$EC2_HOST" \
+                "mkdir -p '$DIR' && tar xzf - -C '$DIR'"
+
+      - name: Baixar imagens e reiniciar a stack
+        if: steps.segredos.outputs.configurado == 'true'
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: |
+          SSH="ssh -i $HOME/.ssh/deploy_key -o BatchMode=yes $EC2_USER@$EC2_HOST"
+          printf '%s' "$GHCR_TOKEN" | $SSH "docker login ghcr.io -u '$GHCR_USER' --password-stdin"
+          $SSH "bash /opt/condominio/$AMBIENTE/scripts/deploy-remote.sh '$AMBIENTE' '$PREFIXO' '$TAG'"
+
+      - name: Resumo
+        if: steps.segredos.outputs.configurado == 'true'
+        run: |
+          {
+            echo "### Deploy concluído"
+            echo "- Ambiente: **$AMBIENTE**"
+            echo "- Versão (commit): \`$TAG\`"
+            echo "- Imagens: \`$PREFIXO/app:$TAG\` e \`$PREFIXO/migrate:$TAG\`"
+          } >> "$GITHUB_STEP_SUMMARY"
